@@ -35,6 +35,10 @@ def _fmt_pct(value: Optional[float]) -> str:
     return "n/a" if value is None else f"{value:+.2f}%"
 
 
+def _fmt_share(value: Optional[float]) -> str:
+    return "n/a" if value is None else f"{value:.2f}%"
+
+
 def _fmt_price(value: Optional[float]) -> str:
     if value is None:
         return "n/a"
@@ -57,8 +61,8 @@ def market_overview_briefing(metrics: GlobalMetrics) -> str:
         "|---|---|",
         f"| Total market cap | {_fmt_usd(metrics.total_market_cap)} |",
         f"| Total 24h volume | {_fmt_usd(metrics.total_volume_24h)} |",
-        f"| BTC dominance | {_fmt_pct(metrics.btc_dominance)} |",
-        f"| ETH dominance | {_fmt_pct(metrics.eth_dominance)} |",
+        f"| BTC dominance | {_fmt_share(metrics.btc_dominance)} |",
+        f"| ETH dominance | {_fmt_share(metrics.eth_dominance)} |",
         f"| Active cryptocurrencies | "
         f"{metrics.active_cryptocurrencies if metrics.active_cryptocurrencies is not None else 'n/a'} |",
         "",

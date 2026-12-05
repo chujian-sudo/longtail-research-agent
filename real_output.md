@@ -101,3 +101,60 @@ _Source: cmc · Generated: 2026-12-05 06:10 UTC · 10 candidate(s) flagged_
 - Small market caps mean thin order books: modest orders can move the price violently in either direction.
 - A volume spike can reflect a single large holder, a listing event, or manipulation - the scan flags *that* something happened, not *why*.
 - Verify any flagged asset on the project's official channels before drawing conclusions.
+
+
+---
+
+## Market overview (same session, 2026-12-05 06:12 UTC)
+
+Command: `python agent_cli.py overview --source cmc`
+Endpoint exercised: `GET /v1/global-metrics/quotes/latest`.
+
+# Market Overview
+
+_Source: cmc · Generated: 2026-12-05 06:12 UTC_
+
+| Metric | Value |
+|---|---|
+| Total market cap | $1,649.48B |
+| Total 24h volume | $206.65B |
+| BTC dominance | 54.46% |
+| ETH dominance | 10.42% |
+| Active cryptocurrencies | 7770 |
+
+_(Dominance values are shares, not changes; the original run rendered
+them with a `+` sign. That formatting bug in `core/briefing.py` was
+found from this capture and fixed the same day.)_
+
+## Single-asset brief (same session, 2026-12-05 06:12 UTC)
+
+Command: `python agent_cli.py brief O --source cmc`
+Endpoint exercised: `GET /v2/cryptocurrency/quotes/latest` (symbol=O).
+
+# Asset Brief: o1.exchange (O)
+
+_Source: cmc · Generated: 2026-12-05 06:12 UTC_
+
+## Key data
+
+| Field | Value |
+|---|---|
+| Rank | 122 |
+| Price | $0.895106 |
+| Market cap | $143.22M |
+| 24h volume | $60.49M |
+| Change 1h / 24h / 7d | +17.96% / +42.89% / +31.32% |
+| Circulating supply | 160,000,000 |
+| Total supply | 1,000,000,000 |
+| Max supply | 1,000,000,000 |
+
+## Reading the numbers
+
+- Turnover (24h volume / market cap) is 42%: elevated - the asset is trading actively relative to its size.
+- At rank 122 this is a long-tail asset: liquidity is limited and price data can lag or gap between venues.
+- It represents roughly 0.0087% of the total crypto market cap.
+
+## Risk notes
+
+- Long-tail assets carry elevated risks: thin liquidity, wide spreads, possible low float, and higher manipulation risk.
+- Figures are a single-source snapshot and may differ slightly across data providers.
