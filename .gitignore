@@ -1,0 +1,22 @@
+# Secrets - never commit a real API key
+.env
+*.key
+
+# API response cache
+cache/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Generated local outputs
+scan.md
+brief.md
+overview.md
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
