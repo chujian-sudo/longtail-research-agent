@@ -36,19 +36,40 @@ SOLANA_NETWORK = "solana"
 
 
 def _http_get_json(url: str, api_key: Optional[str] = None) -> Any:
-    headers = {"Accept": "application/json"}
+    # CoinGecko keys come in two tiers and each tier wants its own
+    # header: demo keys use x-cg-demo-api-key, pro/Analyst keys use
+    # x-cg-pro-api-key. With a key, try the demo header first and fall
+    # back to the pro header on a 401, so either tier works.
+    header_names: list[Optional[str]] = [None]
     if api_key:
-        headers["x-cg-demo-api-key"] = api_key
-    try:
-        import requests  # type: ignore
+        header_names = ["x-cg-demo-api-key", "x-cg-pro-api-key"]
+    last_error: Optional[Exception] = None
+    for header_name in header_names:
+        headers = {"Accept": "application/json"}
+        if header_name is not None and api_key:
+            headers[header_name] = api_key
+        try:
+            import requests  # type: ignore
 
-        resp = requests.get(url, timeout=30, headers=headers)
-        resp.raise_for_status()
-        return resp.json()
-    except ImportError:
-        req = urllib.request.Request(url, headers=headers, method="GET")
-        with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310
-            return json.loads(resp.read().decode("utf-8"))
+            resp = requests.get(url, timeout=30, headers=headers)
+            if resp.status_code == 401 and header_name is not None \
+                    and header_name != header_names[-1]:
+                last_error = RuntimeError("401 with demo key header")
+                continue
+            resp.raise_for_status()
+            return resp.json()
+        except ImportError:
+            req = urllib.request.Request(url, headers=headers, method="GET")
+            try:
+                with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310
+                    return json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                if exc.code == 401 and header_name is not None \
+                        and header_name != header_names[-1]:
+                    last_error = exc
+                    continue
+                raise
+    raise RuntimeError(f"GET {url} failed") from last_error
 
 
 def _to_float(value: Any) -> Optional[float]:
@@ -111,14 +132,26 @@ class CoinGeckoAdapter:
         pool address. This is the feed the Solana scanner scores."""
         seen: set[str] = set()
         assets: list[Asset] = []
-        for batch in (self.get_solana_trending_pools(limit=limit),
-                      self.get_solana_new_pools(limit=limit)):
+        errors: list[Exception] = []
+        # The keyless onchain endpoints are inconsistent by caller IP:
+        # one of the two may answer 401 while the other works. Tolerate
+        # a failing feed and scan with whatever answered; only give up
+        # when both feeds fail.
+        for fetch in (self.get_solana_trending_pools,
+                      self.get_solana_new_pools):
+            try:
+                batch = fetch(limit=limit)
+            except Exception as exc:  # noqa: BLE001 - feed-level fallback
+                errors.append(exc)
+                continue
             for asset in batch:
                 key = asset.pool_address or asset.token_address or asset.name
                 if key in seen:
                     continue
                 seen.add(key)
                 assets.append(asset)
+        if not assets and errors:
+            raise errors[-1]
         return assets[:limit]
 
     def get_listings(self, start: int = 1, limit: int = 200) -> list[Asset]:
