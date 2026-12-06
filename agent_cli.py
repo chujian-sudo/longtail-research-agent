@@ -4,6 +4,7 @@
 Examples:
   python agent_cli.py scan --source cmc --top 10
   python agent_cli.py scan --source mock --top 5 --out scan.md
+  python agent_cli.py scan --source coingecko --onchain --top 10
   python agent_cli.py brief AXM --source cmc
   python agent_cli.py overview --source coingecko
 """
@@ -41,6 +42,10 @@ def main(argv: list[str] | None = None) -> int:
     p_scan.add_argument("--rank-max", type=int, default=1000)
     p_scan.add_argument("--limit", type=int, default=500,
                         help="How many ranked listings to pull (default 500)")
+    p_scan.add_argument("--onchain", action="store_true",
+                        help="Scan Solana DEX pools via CoinGecko onchain "
+                             "endpoints (network=solana) instead of ranked "
+                             "listings; only with --source coingecko/mock")
     p_scan.add_argument("--out", default=None)
 
     p_brief = sub.add_parser("brief", help="Deep-dive brief for one asset")
@@ -59,10 +64,19 @@ def main(argv: list[str] | None = None) -> int:
     try:
         adapter = get_adapter(args.source, cache_ttl=args.cache_ttl)
         if args.command == "scan":
-            assets = adapter.get_listings(start=1, limit=args.limit)
-            candidates = scanner.scan_longtail(
-                assets, rank_min=args.rank_min, rank_max=args.rank_max,
-                top_n=args.top)
+            if args.onchain:
+                if args.source not in ("coingecko", "mock"):
+                    print("Error: --onchain needs --source coingecko "
+                          "(or mock).", file=sys.stderr)
+                    return 2
+                assets = adapter.get_solana_longtail(limit=40)
+                candidates = scanner.scan_onchain_longtail(
+                    assets, top_n=args.top)
+            else:
+                assets = adapter.get_listings(start=1, limit=args.limit)
+                candidates = scanner.scan_longtail(
+                    assets, rank_min=args.rank_min, rank_max=args.rank_max,
+                    top_n=args.top)
             _emit(briefing.scan_briefing(candidates, args.source), args.out)
         elif args.command == "brief":
             asset = find_asset(adapter, args.symbol)

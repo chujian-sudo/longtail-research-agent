@@ -89,8 +89,9 @@ def scan_briefing(candidates: list[Candidate], source: str) -> str:
     for i, cand in enumerate(candidates, 1):
         a = cand.asset
         turnover = "n/a" if a.turnover is None else f"{a.turnover:.0%}"
+        rank = a.rank if a.rank is not None else "—"
         lines.append(
-            f"| {i} | {a.name} ({a.symbol}) | {a.rank} | "
+            f"| {i} | {a.name} ({a.symbol}) | {rank} | "
             f"{_fmt_price(a.price)} | {_fmt_pct(a.percent_change_24h)} | "
             f"{_fmt_pct(a.percent_change_7d)} | {turnover} | {cand.score:.2f} |"
         )
@@ -102,13 +103,21 @@ def scan_briefing(candidates: list[Candidate], source: str) -> str:
         lines.append(f"### {i}. {a.name} ({a.symbol}) - score {cand.score:.2f}")
         for reason in cand.reasons:
             lines.append(f"- {reason}")
-        lines.append(
-            f"- Key data: market cap {_fmt_usd(a.market_cap)}, "
-            f"24h volume {_fmt_usd(a.volume_24h)}, "
-            f"circulating supply "
-            f"{a.circulating_supply:,.0f}" if a.circulating_supply is not None
-            else "- Key data: supply figures unavailable from source"
-        )
+        if a.circulating_supply is not None:
+            lines.append(
+                f"- Key data: market cap {_fmt_usd(a.market_cap)}, "
+                f"24h volume {_fmt_usd(a.volume_24h)}, "
+                f"circulating supply {a.circulating_supply:,.0f}"
+            )
+        elif a.network is not None:
+            lines.append(
+                f"- Key data: FDV {_fmt_usd(a.fdv_usd)}, "
+                f"24h volume {_fmt_usd(a.volume_24h)}, "
+                f"pool liquidity {_fmt_usd(a.liquidity_usd)}"
+                + (f" on {a.dex_id}" if a.dex_id else "")
+            )
+        else:
+            lines.append("- Key data: supply figures unavailable from source")
     lines += ["", "## Risk notes", "",
               "- Small market caps mean thin order books: modest orders can "
               "move the price violently in either direction.",
@@ -117,6 +126,30 @@ def scan_briefing(candidates: list[Candidate], source: str) -> str:
               "happened, not *why*.",
               "- Verify any flagged asset on the project's official channels "
               "before drawing conclusions.", ""]
+    onchain = [c for c in candidates
+               if c.asset.network is not None]
+    if onchain:
+        lines += ["", "## Solana onchain details", "",
+                  "Pool data from CoinGecko onchain endpoints "
+                  "(network=solana). FDV stands in for market cap where the "
+                  "pool reports no market cap.",
+                  "",
+                  "| # | Asset | Pool | DEX | Liquidity | FDV |",
+                  "|---|---|---|---|---|---|"]
+        for i, cand in enumerate(onchain, 1):
+            a = cand.asset
+            pool = a.pool_address or "n/a"
+            pool_short = f"{pool[:4]}...{pool[-4:]}" if len(pool) > 12 else pool
+            lines.append(
+                f"| {i} | {a.name} ({a.symbol}) | `{pool_short}` | "
+                f"{a.dex_id or 'n/a'} | {_fmt_usd(a.liquidity_usd)} | "
+                f"{_fmt_usd(a.fdv_usd)} |"
+            )
+        lines.append("")
+        lines.append(
+            "Data: CoinGecko. Solana pool addresses can be verified on "
+            "Solscan (https://solscan.io) or the DEX shown above.")
+        lines.append("")
     return "\n".join(lines)
 
 
@@ -149,9 +182,20 @@ def asset_briefing(asset: Asset, metrics: Optional[GlobalMetrics] = None) -> str
         f"{asset.max_supply:,.0f}" if asset.max_supply is not None
         else "| Max supply | n/a |",
         "",
-        "## Reading the numbers",
-        "",
     ]
+    if asset.network is not None:
+        lines += [
+            "## Solana onchain data",
+            "",
+            f"- Network: {asset.network}",
+            f"- Token mint: `{asset.token_address or 'n/a'}`",
+            f"- Pool: `{asset.pool_address or 'n/a'}`"
+            + (f" on {asset.dex_id}" if asset.dex_id else ""),
+            f"- Pool liquidity: {_fmt_usd(asset.liquidity_usd)}",
+            f"- FDV: {_fmt_usd(asset.fdv_usd)}",
+            "",
+        ]
+    lines += ["## Reading the numbers", ""]
     turnover = asset.turnover
     if turnover is not None:
         lines.append(

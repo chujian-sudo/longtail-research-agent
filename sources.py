@@ -49,6 +49,16 @@ class MockAdapter:
         metrics.source = self.source
         return metrics
 
+    def get_solana_longtail(self, limit: int = 40) -> list[Asset]:
+        """Recorded CoinGecko onchain-format fixture as Solana pool data."""
+        from adapters.coingecko import CoinGeckoAdapter
+
+        assets = CoinGeckoAdapter.parse_onchain_pools(
+            self._load("coingecko_solana_pools.json"))
+        for asset in assets:
+            asset.source = self.source
+        return assets[:limit]
+
 
 def get_adapter(source: str, cache_dir: str = "cache",
                 cache_ttl: int = 300):

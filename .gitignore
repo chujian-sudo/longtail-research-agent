@@ -20,3 +20,7 @@ overview.md
 .DS_Store
 .idea/
 .vscode/
+
+# Submission drafts (contain personal contacts) - local only
+SUBMISSION_DRAFT.md
+LONGTAIL_SUBMISSION_DRAFT.md

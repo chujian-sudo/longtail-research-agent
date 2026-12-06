@@ -5,6 +5,7 @@ Exposes the agent's capabilities as Model Context Protocol tools so any
 MCP client (Claude, Cursor, ...) can drive the research agent directly:
 
   - scan_longtail(source, limit)   -> Markdown anomaly-scan brief
+  - scan_solana_longtail(limit)    -> Markdown Solana onchain pool brief
   - get_briefing(symbol, source)   -> Markdown single-asset brief
   - market_overview(source)        -> Markdown market overview
 
@@ -50,6 +51,25 @@ TOOLS = [
                     "type": "integer",
                     "default": 10,
                     "description": "Maximum number of flagged assets.",
+                },
+            },
+        },
+    },
+    {
+        "name": "scan_solana_longtail",
+        "description": (
+            "Scan Solana DEX pools via CoinGecko onchain endpoints "
+            "(network=solana) and flag anomalous long-tail pools: sharp "
+            "24h moves or volume spikes relative to a small FDV. Returns "
+            "a Markdown brief with pool addresses, liquidity and FDV."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "limit": {
+                    "type": "integer",
+                    "default": 10,
+                    "description": "Maximum number of flagged pools.",
                 },
             },
         },
@@ -102,6 +122,20 @@ def _call_tool(name: str, arguments: dict) -> str:
         limit = int(arguments.get("limit", 10))
         assets = adapter.get_listings(start=1, limit=500)
         candidates = scanner.scan_longtail(assets, top_n=limit)
+        return briefing.scan_briefing(candidates, source)
+    if name == "scan_solana_longtail":
+        from adapters.coingecko import CoinGeckoAdapter
+
+        limit = int(arguments.get("limit", 10))
+        if source == "mock":
+            adapter = get_adapter("mock")
+        elif source == "coingecko":
+            adapter = CoinGeckoAdapter()
+        else:
+            raise ValueError(
+                "scan_solana_longtail needs source 'coingecko' or 'mock'.")
+        assets = adapter.get_solana_longtail(limit=40)
+        candidates = scanner.scan_onchain_longtail(assets, top_n=limit)
         return briefing.scan_briefing(candidates, source)
     if name == "get_briefing":
         symbol = str(arguments.get("symbol", "")).strip()

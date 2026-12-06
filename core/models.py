@@ -28,6 +28,14 @@ class Asset:
     max_supply: Optional[float] = None
     last_updated: Optional[str] = None        # ISO-8601 string from the source
     source: str = "unknown"                   # e.g. "cmc", "coingecko", "mock"
+    # Onchain fields (CoinGecko /onchain endpoints, network=solana).
+    # Empty for ranked-listing sources; populated for Solana pool data.
+    network: Optional[str] = None             # e.g. "solana"
+    token_address: Optional[str] = None       # base token mint address
+    pool_address: Optional[str] = None        # DEX pool address
+    dex_id: Optional[str] = None              # e.g. "raydium", "pump_fun"
+    liquidity_usd: Optional[float] = None     # reserve_in_usd of the pool
+    fdv_usd: Optional[float] = None           # fully diluted valuation
 
     @property
     def turnover(self) -> Optional[float]:

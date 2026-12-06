@@ -9,9 +9,17 @@ explaining *what* moved and *why it was flagged*, with explicit risk notes.
 
 Built for the **CoinMarketCap API Hackathon** (AI Agents & Automation
 track) on DoraHacks, on top of the CoinMarketCap API. The data layer is
-source-agnostic: the same agent core also runs on CoinGecko data (used by
-the Superteam "Long Tail" build), so the research logic is written once
-and reused across data providers.
+source-agnostic: the same agent core also runs on CoinGecko data, which
+is the entry for the **Superteam "Long Tail" hackathon** (AI Agents
+track, build window 1–15 Dec 2026) — see
+[How CoinGecko API is used](#how-coingecko-api-is-used) and
+[How Solana is used](#how-solana-is-used) below.
+
+**What was built from 1 Dec 2026 onwards** (Long Tail eligibility):
+the whole agent was built 5 Dec 2026 for the CMC hackathon, and the
+Solana onchain integration — CoinGecko onchain endpoints, the onchain
+scanner, the `--onchain` CLI flag and the `scan_solana_longtail` MCP
+tool — was built 6 Dec 2026 specifically for the Long Tail track.
 
 > **Disclaimer:** This tool generates automated research summaries for
 > information only. It is **not financial advice** and never recommends
@@ -77,8 +85,12 @@ python agent_cli.py overview --source cmc
 # CoinGecko source needs no key:
 python agent_cli.py scan --source coingecko --top 10
 
+# Solana onchain scan (Long Tail track): trending + new Solana DEX pools
+python agent_cli.py scan --source coingecko --onchain --top 10
+
 # Offline demo on recorded sample data (no key, no network):
 python agent_cli.py scan --source mock --top 5
+python agent_cli.py scan --source mock --onchain --top 5
 python tests/run_offline_test.py   # full self-test, writes example_output.md
 ```
 
@@ -94,6 +106,7 @@ python mcp_server.py   # speaks JSON-RPC 2.0 over stdio
 | Tool | Arguments | Returns |
 |---|---|---|
 | `scan_longtail` | `source` (`cmc`/`coingecko`/`mock`), `limit` | Markdown anomaly-scan brief |
+| `scan_solana_longtail` | `limit` | Markdown Solana onchain pool brief |
 | `get_briefing` | `symbol`, `source` | Markdown single-asset brief |
 | `market_overview` | `source` | Markdown market overview |
 
@@ -110,6 +123,52 @@ Example MCP client config (Claude Desktop / Cursor style):
   }
 }
 ```
+
+## How CoinGecko API is used
+
+CoinGecko is the mandated data source for the Superteam "Long Tail"
+track, and the agent's CoinGecko adapter (`adapters/coingecko.py`) is
+its data layer for that track:
+
+| Endpoint | Used for |
+|---|---|
+| `GET /coins/markets` | Ranked listings feed for the long-tail scan |
+| `GET /global` | Market-wide context (total cap, dominance) |
+| `GET /onchain/networks/solana/trending_pools` | Hottest Solana DEX pools |
+| `GET /onchain/networks/solana/new_pools` | Newest Solana DEX pools |
+| `GET /onchain/networks/solana/tokens/{address}/pools` | All pools for one Solana token mint |
+
+Every number in a brief comes from one of these endpoints — price,
+24h change, 24h volume, liquidity (`reserve_in_usd`), FDV — and the
+scan only ranks on those numbers. No key is needed for the public
+endpoints; an optional demo key (`COINGECKO_API_KEY`, sent as
+`x-cg-demo-api-key`) raises the rate limit. Responses are cached on
+disk (default TTL 300s) because the free tier allows roughly 5–15
+calls/minute.
+
+Data: CoinGecko. Market data shown by this agent is attributed to
+CoinGecko wherever it appears, following the CoinGecko attribution
+guide.
+
+## How Solana is used
+
+Solana is the chain this agent watches for the Long Tail track. The
+integration is **onchain data, read-only**: the agent never connects a
+wallet, never signs a transaction and never moves funds.
+
+- It pulls live Solana DEX pool data from CoinGecko's onchain
+  endpoints with `network=solana` — pool price, 24h volume, liquidity
+  and FDV for trending and newly created pools (Raydium, Pump.fun,
+  Meteora, Orca, …).
+- `core/scanner.py: scan_onchain_longtail` scores those pools with the
+  same transparent signals as the ranked scan (24h price shock,
+  volume/FDV turnover, 1h momentum), filtered to genuine long-tail
+  pools: FDV ≤ $50M and liquidity ≥ $5k.
+- `core/briefing.py` renders a "Solana onchain details" section with
+  pool address, DEX, liquidity and FDV, so every flagged pool can be
+  verified on Solscan or the DEX itself.
+- Run it with `python agent_cli.py scan --source coingecko --onchain`
+  or the `scan_solana_longtail` MCP tool.
 
 ## CoinMarketCap API endpoints used
 
@@ -131,8 +190,9 @@ adapters/      cmc.py / coingecko.py + shared disk cache
 sources.py     Source assembly ("cmc" | "coingecko" | "mock")
 agent_cli.py   Command-line interface
 mcp_server.py  Minimal MCP server (stdio, hand-rolled JSON-RPC)
-tests/         CMC-format fixtures + offline self-test
+tests/         CMC- and CoinGecko-format fixtures + offline self-test
 example_output.md  Real output generated from sample fixtures
+                   (includes a Solana onchain scan example)
 ```
 
 ## Sample output

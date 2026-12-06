@@ -6,10 +6,18 @@ data source. Base host: https://api.coingecko.com/api/v3
 Endpoints used:
   - GET /coins/markets   (ranked market list with price changes)
   - GET /global          (market-wide totals and dominance)
+  - GET /onchain/networks/solana/trending_pools  (hot Solana DEX pools)
+  - GET /onchain/networks/solana/new_pools       (newest Solana DEX pools)
+  - GET /onchain/networks/solana/tokens/{address}/pools
+                         (all pools for one Solana token mint)
 
-Status: working skeleton - runs against the public API today; the Long
-Tail build session will harden rate-limit handling (the free tier allows
-roughly 5-15 calls/minute, so the disk cache matters here).
+The onchain endpoints are what satisfy the hackathon's Solana
+requirement: they return live Solana DEX data (pool price, volume,
+liquidity, FDV, transactions) without a wallet or any real funds.
+The trending/new-pools endpoints work without a key on the free tier;
+a demo key (COINGECKO_API_KEY, sent as x-cg-demo-api-key) raises the
+rate limit and unlocks the remaining onchain endpoints. The free tier
+allows roughly 5-15 calls/minute, so the disk cache matters here.
 """
 from __future__ import annotations
 
@@ -24,21 +32,32 @@ from .cache import DiskCache
 
 BASE_URL = "https://api.coingecko.com/api/v3"
 SOURCE = "coingecko"
+SOLANA_NETWORK = "solana"
 
 
-def _http_get_json(url: str) -> Any:
+def _http_get_json(url: str, api_key: Optional[str] = None) -> Any:
+    headers = {"Accept": "application/json"}
+    if api_key:
+        headers["x-cg-demo-api-key"] = api_key
     try:
         import requests  # type: ignore
 
-        resp = requests.get(url, timeout=30,
-                            headers={"Accept": "application/json"})
+        resp = requests.get(url, timeout=30, headers=headers)
         resp.raise_for_status()
         return resp.json()
     except ImportError:
-        req = urllib.request.Request(
-            url, headers={"Accept": "application/json"}, method="GET")
+        req = urllib.request.Request(url, headers=headers, method="GET")
         with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310
             return json.loads(resp.read().decode("utf-8"))
+
+
+def _to_float(value: Any) -> Optional[float]:
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 class CoinGeckoAdapter:
@@ -56,9 +75,51 @@ class CoinGeckoAdapter:
         cached = self.cache.get(cache_key)
         if cached is not None:
             return cached
-        payload = _http_get_json(url)
+        payload = _http_get_json(url, api_key=self.api_key)
         self.cache.put(cache_key, payload)
         return payload
+
+    # -- Solana onchain (network=solana) --------------------------------
+    def get_solana_trending_pools(self, limit: int = 20) -> list[Asset]:
+        """Hottest Solana DEX pools right now (24h volume / price action)."""
+        payload = self._get(
+            f"/onchain/networks/{SOLANA_NETWORK}/trending_pools",
+            {"page": 1},
+        )
+        return self.parse_onchain_pools(payload)[:limit]
+
+    def get_solana_new_pools(self, limit: int = 20) -> list[Asset]:
+        """Newest Solana DEX pools (fresh launches, thinnest data)."""
+        payload = self._get(
+            f"/onchain/networks/{SOLANA_NETWORK}/new_pools",
+            {"page": 1},
+        )
+        return self.parse_onchain_pools(payload)[:limit]
+
+    def get_solana_token_pools(self, token_address: str,
+                               limit: int = 20) -> list[Asset]:
+        """All DEX pools for one Solana token mint address."""
+        payload = self._get(
+            f"/onchain/networks/{SOLANA_NETWORK}/tokens/"
+            f"{token_address}/pools",
+            {"page": 1},
+        )
+        return self.parse_onchain_pools(payload)[:limit]
+
+    def get_solana_longtail(self, limit: int = 40) -> list[Asset]:
+        """Solana long-tail universe: trending + new pools, deduped by
+        pool address. This is the feed the Solana scanner scores."""
+        seen: set[str] = set()
+        assets: list[Asset] = []
+        for batch in (self.get_solana_trending_pools(limit=limit),
+                      self.get_solana_new_pools(limit=limit)):
+            for asset in batch:
+                key = asset.pool_address or asset.token_address or asset.name
+                if key in seen:
+                    continue
+                seen.add(key)
+                assets.append(asset)
+        return assets[:limit]
 
     def get_listings(self, start: int = 1, limit: int = 200) -> list[Asset]:
         """Fetch ranked markets in pages of at most 250."""
@@ -118,6 +179,52 @@ class CoinGeckoAdapter:
                 max_supply=item.get("max_supply"),
                 last_updated=item.get("last_updated"),
                 source=SOURCE,
+            ))
+        return assets
+
+    @staticmethod
+    def parse_onchain_pools(payload: dict[str, Any]) -> list[Asset]:
+        """Translate a CoinGecko /onchain pools response into Assets.
+
+        Pool ``name`` looks like ``"TOKEN / SOL"``; the base-token symbol
+        is the part before ``" / "`` and the mint address comes from the
+        ``base_token`` relationship id (``"solana_<mint>"``). Market cap
+        is usually null for fresh pools, so FDV stands in for it - the
+        scanner's turnover signal then reads as 24h volume / FDV.
+        """
+        assets: list[Asset] = []
+        for item in (payload or {}).get("data") or []:
+            attrs = item.get("attributes") or {}
+            rels = item.get("relationships") or {}
+            name = attrs.get("name") or "Unknown pool"
+            symbol = name.split(" / ")[0].strip().upper() or "?"
+            base_token = (rels.get("base_token") or {}).get("data") or {}
+            token_id = base_token.get("id") or ""
+            token_address = (token_id.split("_", 1)[1]
+                             if "_" in token_id else None)
+            dex = (rels.get("dex") or {}).get("data") or {}
+            changes = attrs.get("price_change_percentage") or {}
+            volumes = attrs.get("volume_usd") or {}
+            market_cap = _to_float(attrs.get("market_cap_usd"))
+            fdv = _to_float(attrs.get("fdv_usd"))
+            assets.append(Asset(
+                symbol=symbol,
+                name=name,
+                rank=None,  # onchain pools carry no market-cap rank
+                price=_to_float(attrs.get("base_token_price_usd")),
+                market_cap=market_cap if market_cap is not None else fdv,
+                volume_24h=_to_float(volumes.get("h24")),
+                percent_change_1h=_to_float(changes.get("h1")),
+                percent_change_24h=_to_float(changes.get("h24")),
+                percent_change_7d=None,  # onchain pools report no 7d change
+                last_updated=attrs.get("pool_created_at"),
+                source=SOURCE,
+                network=SOLANA_NETWORK,
+                token_address=token_address,
+                pool_address=attrs.get("address"),
+                dex_id=dex.get("id"),
+                liquidity_usd=_to_float(attrs.get("reserve_in_usd")),
+                fdv_usd=fdv,
             ))
         return assets
 

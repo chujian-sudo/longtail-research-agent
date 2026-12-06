@@ -30,9 +30,17 @@ def _score(asset: Asset) -> tuple[float, list[str]]:
         pts = min(abs(chg24) / 20.0, 1.0) * _CAP_PRICE_SHOCK
         if pts >= 0.5:
             direction = "up" if chg24 > 0 else "down"
+            if asset.rank is not None:
+                rank_label = f"rank-{asset.rank}"
+            elif asset.pool_address:
+                pool = asset.pool_address
+                rank_label = (f"Solana pool "
+                              f"{pool[:4]}...{pool[-4:]}")
+            else:
+                rank_label = "Solana pool"
             reasons.append(
-                f"Sharp 24h move: {chg24:+.1f}% ({direction}) for a rank-"
-                f"{asset.rank} asset"
+                f"Sharp 24h move: {chg24:+.1f}% ({direction}) for a "
+                f"{rank_label} asset"
             )
         score += pts
 
@@ -77,6 +85,36 @@ def scan_longtail(
     candidates: list[Candidate] = []
     for asset in assets:
         if asset.rank is None or not (rank_min <= asset.rank <= rank_max):
+            continue
+        score, reasons = _score(asset)
+        if score >= min_score and reasons:
+            candidates.append(Candidate(asset=asset, score=score, reasons=reasons))
+    candidates.sort(key=lambda c: c.score, reverse=True)
+    return candidates[:top_n]
+
+
+def scan_onchain_longtail(
+    assets: list[Asset],
+    max_fdv_usd: float = 50_000_000,
+    min_liquidity_usd: float = 5_000,
+    top_n: int = 10,
+    min_score: float = 1.0,
+) -> list[Candidate]:
+    """Score Solana onchain pools with the same signals as the ranked
+    scan, but filter by size instead of rank: onchain pools carry no
+    market-cap rank, so "long tail" here means a small FDV
+    (default <= $50M) with enough liquidity to be a real market
+    (default >= $5k). Assets without a network tag are skipped."""
+    candidates: list[Candidate] = []
+    for asset in assets:
+        if asset.network is None:
+            continue
+        fdv = asset.fdv_usd if asset.fdv_usd is not None \
+            else asset.market_cap
+        if fdv is not None and fdv > max_fdv_usd:
+            continue
+        if asset.liquidity_usd is not None \
+                and asset.liquidity_usd < min_liquidity_usd:
             continue
         score, reasons = _score(asset)
         if score >= min_score and reasons:
